@@ -33,6 +33,7 @@ input{flex:1}
   <button id="camera">录像（带提词）</button>
   <button id="lastTake" hidden>看上一条录像</button>
   <div id="status"></div>
+  <div id="cannotSave" hidden>这个页面现在拿不到保存权限，多半是浏览器没登录 Claude，录完可能存不了。请先<a href="https://claude.ai/login" target="_blank" rel="noopener" style="color:#8cf">登录</a>，再重新打开这个网页。</div>
 </div>
 <div id="play">
   <div id="text"></div>
@@ -52,7 +53,7 @@ input{flex:1}
 <div id="done" hidden><div>
   <video id="replay" controls playsinline></video>
   <button id="save">保存视频</button>
-  <span>保存时请选“下载”，不要选 View。</span>
+  <span id="saveHint"></span>
   <button id="discard">关闭</button>
 </div></div>
 <script>
@@ -105,6 +106,16 @@ $('back').onclick = () => {
 };
 
 const downloads = window.claude?.use('downloads');
+// undefined while checking, null when this view cannot save
+let saver, warned = false;
+Promise.resolve(downloads).catch(() => null).then(api => {
+  saver = api || null;
+  $('cannotSave').hidden = !!saver;
+});
+function warnOnce() {
+  if (saver !== null || warned) return false;
+  return warned = true;
+}
 let facing = 'user', mirrored = true;
 function applyMirror() { $('preview').style.transform = $('fx').style.transform = mirrored ? 'scaleX(-1)' : ''; }
 // Drawn with blend modes and downscaling because iOS Safari may ignore ctx.filter.
@@ -209,11 +220,13 @@ function showTake() {
   URL.revokeObjectURL($('replay').src);
   $('replay').src = URL.createObjectURL(take);
   $('save').textContent = '保存视频';
+  $('saveHint').textContent = saver === null ? '如果弹出系统菜单，请选“存储视频”。' : '保存时请选“下载”，不要选 View。';
   $('done').hidden = false;
 }
 takeStore('readonly', t => t.get('last')).then(b => { if (b) { take = b; $('lastTake').hidden = false; } }).catch(() => {});
 $('lastTake').onclick = showTake;
 $('camera').onclick = async () => {
+  if (warnOnce()) { $('status').textContent = '录完可能存不了。仍要录，再点一次“录像”。'; return; }
   $('status').textContent = '正在打开相机…';
   try {
     await openCamera();
@@ -232,6 +245,7 @@ $('camera').onclick = async () => {
 };
 $('rec').onclick = () => {
   if (recorder) { stopRecording(); return; }
+  if (warnOnce()) { $('rec').textContent = '可能存不了，再点开录'; return; }
   if (!window.MediaRecorder) { $('rec').textContent = '这里不支持录制'; return; }
   const chunks = [];
   // Without effects, record the camera stream directly.
@@ -264,13 +278,19 @@ $('rec').onclick = () => {
   timer = setTimeout(() => setRunning(true), 3000);
 };
 $('save').onclick = async () => {
-  const api = await downloads;
-  if (!api) { $('save').textContent = '这里无法保存'; return; }
-  const ext = take.type.includes('mp4') ? 'mp4' : 'webm';
+  if (saver === undefined) { $('save').textContent = '还在检查，稍后再点'; return; }
+  const type = take.type.split(';')[0];
+  const filename = '口播-' + Date.now() + (type.includes('mp4') ? '.mp4' : '.webm');
   try {
-    await api.save({ filename: '口播-' + Date.now() + '.' + ext, data: take });
-    $('save').textContent = '已保存';
-  } catch { $('save').textContent = '没保存，再点一次'; }
+    if (saver) await saver.save({ filename, data: take });
+    // Signed-out viewers get no downloads capability; try the system share sheet.
+    else await navigator.share({ files: [new File([take], filename, { type })] });
+    $('save').textContent = saver ? '已保存' : '已交给系统菜单';
+  } catch (e) {
+    if (saver || e.name === 'AbortError') { $('save').textContent = '没保存，再点一次'; return; }
+    $('save').textContent = '这里无法保存';
+    $('saveHint').textContent = '请在这个浏览器登录 Claude，再重新打开本页，点“看上一条录像”保存。';
+  }
 };
 $('discard').onclick = () => { $('replay').pause(); $('done').hidden = true; };
 $('close').onclick = () => {
