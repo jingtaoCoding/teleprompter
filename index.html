@@ -1,0 +1,287 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>口播提词器</title>
+<meta name="claude:search" content="提词器网页：贴入稿子，设置速度和字号，倒数三秒后自动滚动，用于练习口播。黑底白字。">
+<style>
+:root{color-scheme:dark;background:#000}
+body{margin:0;background:#000;color:#fff;font-family:-apple-system,sans-serif}
+#edit{padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:12px}
+textarea{height:55vh;font-size:18px;padding:12px}
+button{font-size:18px;padding:12px}
+label{display:flex;gap:12px;align-items:center}
+input{flex:1}
+#play{display:none}
+#text{white-space:pre-wrap;line-height:1.5;padding:40vh 20px 80vh}
+#bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#222}
+#bar button{flex:1}
+#cam{display:none;position:fixed;inset:0;background:#000}
+#preview,#fx{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#tune{position:absolute;bottom:calc(64px + env(safe-area-inset-bottom,0px));left:0;right:0;padding:4px 16px;background:rgba(0,0,0,.5)}
+#cue{position:absolute;top:env(safe-area-inset-top,0px);left:0;right:0;height:42%;overflow-y:auto;background:rgba(0,0,0,.5)}
+#cueText{white-space:pre-wrap;line-height:1.5;padding:12px 16px 40vh}
+#camBar{position:absolute;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:#222}
+#camBar button{flex:1;font-size:15px;padding:12px 2px}
+#done[hidden]{display:none}
+#replay{width:100%;max-height:45vh;background:#000}
+#done{position:fixed;z-index:5;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.7)}
+#done div{display:flex;flex-direction:column;gap:12px;background:#222;padding:24px;border-radius:12px;width:70%}
+</style>
+<div id="edit">
+  <textarea id="script" placeholder="把稿子贴在这里"></textarea>
+  <label>速度 <input id="speed" type="range" min="10" max="150" value="40"></label>
+  <label>字号 <input id="size" type="range" min="24" max="72" value="40"></label>
+  <button id="start">开始</button>
+  <button id="camera">录像（带提词）</button>
+  <button id="lastTake" hidden>看上一条录像</button>
+  <div id="status"></div>
+</div>
+<div id="play">
+  <div id="text"></div>
+  <div id="bar"><button id="toggle">暂停</button><button id="restart">重来</button><button id="back">返回</button></div>
+</div>
+<div id="cam">
+  <video id="preview" autoplay playsinline muted></video>
+  <canvas id="fx" hidden></canvas>
+  <div id="cue"><div id="cueText"></div></div>
+  <div id="tune">
+    <label>曝光 <input id="light" type="range" min="-50" max="50" value="0"></label>
+    <label>清晰 <input id="sharp" type="range" min="0" max="100" value="0"></label>
+    <label>美颜 <input id="smooth" type="range" min="0" max="100" value="0"></label>
+  </div>
+  <div id="camBar"><button id="rec">开始录制</button><button id="flip">前/后</button><button id="mirror">镜像</button><button id="close">返回</button></div>
+</div>
+<div id="done" hidden><div>
+  <video id="replay" controls playsinline></video>
+  <button id="save">保存视频</button>
+  <span>保存时请选“下载”，不要选 View。</span>
+  <button id="discard">关闭</button>
+</div></div>
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+};
+for (const id of ['script', 'speed', 'size']) {
+  const saved = store.get(id);
+  if (saved !== null) $(id).value = saved;
+  $(id).oninput = () => store.set(id, $(id).value);
+}
+let running = false, last = 0, pos = 0, timer = 0, lock = null, box = null, stream = null, recorder = null, take = null;
+function step(t) {
+  if (!running) return;
+  if (last) pos += Number($('speed').value) * (t - last) / 1000;
+  last = t;
+  if (box) box.scrollTop = pos; else window.scrollTo(0, pos);
+  requestAnimationFrame(step);
+}
+function setRunning(on) {
+  clearTimeout(timer);
+  running = on; last = 0; pos = box ? box.scrollTop : window.scrollY;
+  $('toggle').textContent = on ? '暂停' : '继续';
+  if (on) requestAnimationFrame(step);
+}
+function countdown() {
+  setRunning(false);
+  window.scrollTo(0, 0);
+  $('toggle').textContent = '3 秒后开始';
+  timer = setTimeout(() => setRunning(true), 3000);
+}
+$('start').onclick = async () => {
+  $('text').textContent = $('script').value;
+  $('text').style.fontSize = $('size').value + 'px';
+  $('edit').style.display = 'none';
+  $('play').style.display = 'block';
+  countdown();
+  try { lock = await navigator.wakeLock.request('screen'); } catch {}
+};
+$('toggle').onclick = () => setRunning(!running);
+$('restart').onclick = countdown;
+$('back').onclick = () => {
+  setRunning(false);
+  lock?.release(); lock = null;
+  $('play').style.display = 'none';
+  $('edit').style.display = 'flex';
+  window.scrollTo(0, 0);
+};
+
+const downloads = window.claude?.use('downloads');
+let facing = 'user', mirrored = true;
+function applyMirror() { $('preview').style.transform = $('fx').style.transform = mirrored ? 'scaleX(-1)' : ''; }
+// Drawn with blend modes and downscaling because iOS Safari may ignore ctx.filter.
+const soft = document.createElement('canvas');
+let loop = 0, baking = false;
+// Sharpening needs neighbouring pixels, so it runs in a WebGL shader.
+const glc = document.createElement('canvas');
+const gl = glc.getContext('webgl');
+let amountAt, stepAt;
+if (gl) {
+  const prog = gl.createProgram();
+  for (const [type, src] of [
+    [gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 t;void main(){t=vec2(p.x+1.,1.-p.y)/2.;gl_Position=vec4(p,0.,1.);}'],
+    [gl.FRAGMENT_SHADER, 'precision mediump float;uniform sampler2D s;uniform vec2 d;uniform float a;varying vec2 t;void main(){vec3 c=texture2D(s,t).rgb;vec3 n=texture2D(s,t+vec2(d.x,0.)).rgb+texture2D(s,t-vec2(d.x,0.)).rgb+texture2D(s,t+vec2(0.,d.y)).rgb+texture2D(s,t-vec2(0.,d.y)).rgb;gl_FragColor=vec4(c+a*(4.*c-n),1.);}']
+  ]) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh);
+  }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  amountAt = gl.getUniformLocation(prog, 'a'); stepAt = gl.getUniformLocation(prog, 'd');
+}
+function sharpen(v, amount) {
+  if (!gl || !amount) return v;
+  const w = v.videoWidth, h = v.videoHeight;
+  if (glc.width !== w || glc.height !== h) { glc.width = w; glc.height = h; gl.viewport(0, 0, w, h); }
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, v);
+  gl.uniform1f(amountAt, amount);
+  gl.uniform2f(stepAt, 1 / w, 1 / h);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  return glc;
+}
+function render() {
+  loop = requestAnimationFrame(render);
+  const v = $('preview'), c = $('fx');
+  const light = $('light').value / 100, smooth = $('smooth').value / 100, sharp = $('sharp').value / 100;
+  c.hidden = !light && !smooth && !sharp;
+  if ((c.hidden && !baking) || !v.videoWidth) return;
+  if (c.width !== v.videoWidth || c.height !== v.videoHeight) {
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    soft.width = c.width / 6; soft.height = c.height / 6;
+  }
+  const ctx = c.getContext('2d');
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  const base = sharpen(v, sharp * 0.8);
+  ctx.drawImage(base, 0, 0, c.width, c.height);
+  if (smooth) {
+    soft.getContext('2d').drawImage(v, 0, 0, soft.width, soft.height);
+    ctx.globalAlpha = smooth * 0.55;
+    ctx.drawImage(soft, 0, 0, c.width, c.height);
+  }
+  if (light) {
+    ctx.globalCompositeOperation = light > 0 ? 'screen' : 'multiply';
+    ctx.globalAlpha = Math.abs(light) * 1.6;
+    ctx.drawImage(base, 0, 0, c.width, c.height);
+  }
+}
+async function openCamera() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true });
+  $('preview').srcObject = stream;
+  applyMirror();
+}
+$('mirror').onclick = () => { mirrored = !mirrored; applyMirror(); };
+$('flip').onclick = async () => {
+  $('flip').disabled = true;
+  facing = facing === 'user' ? 'environment' : 'user';
+  mirrored = facing === 'user';
+  try { await openCamera(); } catch { $('flip').textContent = '切换失败'; }
+  $('flip').disabled = false;
+};
+function stopRecording() {
+  if (!recorder) return;
+  recorder.stop();
+  recorder = null;
+  $('flip').disabled = false;
+  $('light').disabled = $('smooth').disabled = $('sharp').disabled = false;
+  baking = false;
+  setRunning(false);
+  $('rec').textContent = '开始录制';
+}
+function takeStore(mode, run) {
+  return new Promise((ok, fail) => {
+    const open = indexedDB.open('prompter', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('takes');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('takes', mode);
+      const req = run(tx.objectStore('takes'));
+      tx.oncomplete = () => ok(req.result);
+      tx.onerror = () => fail(tx.error);
+    };
+  });
+}
+function showTake() {
+  URL.revokeObjectURL($('replay').src);
+  $('replay').src = URL.createObjectURL(take);
+  $('save').textContent = '保存视频';
+  $('done').hidden = false;
+}
+takeStore('readonly', t => t.get('last')).then(b => { if (b) { take = b; $('lastTake').hidden = false; } }).catch(() => {});
+$('lastTake').onclick = showTake;
+$('camera').onclick = async () => {
+  $('status').textContent = '正在打开相机…';
+  try {
+    await openCamera();
+  } catch {
+    $('status').textContent = '相机没打开。如果刚点了允许，页面刷新后再点一次；否则请用 Safari 打开。';
+    return;
+  }
+  $('status').textContent = '';
+  $('cueText').textContent = $('script').value;
+  $('cueText').style.fontSize = $('size').value + 'px';
+  $('edit').style.display = 'none';
+  $('cam').style.display = 'block';
+  box = $('cue'); box.scrollTop = 0;
+  cancelAnimationFrame(loop); render();
+  try { lock = await navigator.wakeLock.request('screen'); } catch {}
+};
+$('rec').onclick = () => {
+  if (recorder) { stopRecording(); return; }
+  if (!window.MediaRecorder) { $('rec').textContent = '这里不支持录制'; return; }
+  const chunks = [];
+  // Without effects, record the camera stream directly.
+  baking = Number($('light').value) !== 0 || Number($('smooth').value) !== 0 || Number($('sharp').value) !== 0;
+  let source = stream;
+  if (baking) {
+    cancelAnimationFrame(loop); render();
+    source = new MediaStream([...$('fx').captureStream(30).getVideoTracks(), ...stream.getAudioTracks()]);
+  } else {
+    $('light').disabled = $('smooth').disabled = $('sharp').disabled = true;
+  }
+  const r = new MediaRecorder(source, {
+    videoBitsPerSecond: 8000000,
+    // Prefer MP4 so iPhone Photos can play the file.
+    ...(MediaRecorder.isTypeSupported('video/mp4') && { mimeType: 'video/mp4' })
+  });
+  r.ondataavailable = e => chunks.push(e.data);
+  r.onstop = () => {
+    take = new Blob(chunks, { type: r.mimeType });
+    $('lastTake').hidden = false;
+    takeStore('readwrite', t => t.put(take, 'last')).catch(() => {});
+    showTake();
+  };
+  r.start(1000);
+  recorder = r;
+  $('flip').disabled = true;
+  $('rec').textContent = '停止';
+  setRunning(false);
+  box.scrollTop = 0;
+  timer = setTimeout(() => setRunning(true), 3000);
+};
+$('save').onclick = async () => {
+  const api = await downloads;
+  if (!api) { $('save').textContent = '这里无法保存'; return; }
+  const ext = take.type.includes('mp4') ? 'mp4' : 'webm';
+  try {
+    await api.save({ filename: '口播-' + Date.now() + '.' + ext, data: take });
+    $('save').textContent = '已保存';
+  } catch { $('save').textContent = '没保存，再点一次'; }
+};
+$('discard').onclick = () => { $('replay').pause(); $('done').hidden = true; };
+$('close').onclick = () => {
+  $('done').hidden = true;
+  stopRecording();
+  cancelAnimationFrame(loop);
+  stream?.getTracks().forEach(t => t.stop());
+  lock?.release(); lock = null; box = null;
+  $('cam').style.display = 'none';
+  $('edit').style.display = 'flex';
+};
+</script>
+
+</body></html>
