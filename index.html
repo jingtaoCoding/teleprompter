@@ -20,11 +20,20 @@ select{font-size:16px;padding:8px}
 #bar button{flex:1}
 #cam{display:none;position:fixed;inset:0;background:#000}
 #preview,#fx{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#tune{position:absolute;bottom:calc(64px + env(safe-area-inset-bottom,0px));left:0;right:0;padding:4px 16px;background:rgba(0,0,0,.5)}
-#cue{position:absolute;top:env(safe-area-inset-top,0px);left:0;right:0;height:42%;overflow-y:auto;background:rgba(0,0,0,.5)}
-#cueText{white-space:pre-wrap;line-height:1.5;padding:12px 16px 40vh}
-#camBar{position:absolute;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:#222}
-#camBar button{flex:1;font-size:15px;padding:12px 2px}
+#tune{position:absolute;bottom:calc(104px + env(safe-area-inset-bottom,0px));left:10px;right:10px;max-height:46%;overflow-y:auto;display:grid;gap:10px;padding:14px 16px;border-radius:14px;background:rgba(20,20,20,.88)}
+label{white-space:nowrap}output{min-width:46px;text-align:right;font-variant-numeric:tabular-nums}#tune button{font-size:15px;padding:9px 16px;justify-self:start}
+#topBar{position:absolute;top:env(safe-area-inset-top,0px);left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:8px 12px}
+#cam button{color:#fff;border:0;background:rgba(40,40,40,.75);border-radius:22px}
+#topBar>button{height:44px;min-width:44px;font-size:15px;padding:0 14px}
+#cueBox{position:absolute;top:calc(64px + env(safe-area-inset-top,0px));left:10px;right:10px;border-radius:14px;overflow:hidden}
+#cue{height:100%;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;cursor:pointer}#cue::-webkit-scrollbar{display:none}
+#line{position:absolute;left:8px;right:8px;height:3px;border-radius:2px;background:#ff3b30;pointer-events:none}
+#hint{position:absolute;inset:0;display:grid;place-items:center;font-size:84px;color:rgba(255,255,255,.6);pointer-events:none}
+#cueText{white-space:pre-wrap;line-height:1.4;padding:0 14px;font-weight:500;text-shadow:0 2px 4px #000,0 0 2px #000}
+#camBar{position:absolute;bottom:0;left:0;right:0;display:grid;grid-template-columns:1fr 72px 1fr;align-items:center;justify-items:center;padding:12px 12px calc(16px + env(safe-area-inset-bottom,0px))}
+#cam #rec{width:72px;height:72px;padding:0;border:4px solid #fff;border-radius:50%;background:none;display:grid;place-items:center}#rec i{width:54px;height:54px;border-radius:50%;background:#ff3b30}#rec.on i{width:30px;height:30px;border-radius:6px}
+#meter{padding:6px 12px;border-radius:14px;background:rgba(0,0,0,.75);font-variant-numeric:tabular-nums;text-align:center;font-size:12px;line-height:1.3}#meter b{display:block;font-size:22px}#meter b::before{content:'';display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:50%;background:#ff3b30;vertical-align:middle}#tuneOpen{grid-column:3;font-size:15px;height:44px;padding:0 16px}#rec{grid-column:2;grid-row:1}
+#camMsg{position:absolute;bottom:calc(108px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:12px;background:rgba(0,0,0,.75);white-space:nowrap}
 #replay{width:100%;max-height:45vh;background:#000}
 #done{position:fixed;z-index:5;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.7)}
 #done div{display:flex;flex-direction:column;gap:12px;background:#222;padding:24px;border-radius:12px;width:70%}
@@ -49,14 +58,20 @@ select{font-size:16px;padding:8px}
 <div id="cam">
   <video id="preview" autoplay playsinline muted></video>
   <canvas id="fx" hidden></canvas>
-  <div id="cue"><div id="cueText"></div></div>
-  <div id="tune">
-    <div id="meter" hidden></div>
+  <div id="cueBox"><div id="cue"><div id="cueText"></div></div><div id="line"></div><div id="hint"></div></div>
+  <div id="topBar"><button id="close">返回</button><button id="flip">前/后</button></div>
+  <div id="camMsg" role="status" hidden></div>
+  <div id="tune" hidden>
+    <label>速度 <input id="camSpeed" type="range" min="10" max="150"></label>
+    <label>字号 <input id="camSize" type="range" min="24" max="72"></label>
+    <label>行数 <input id="lines" type="range" min="3" max="10" value="6"></label>
+    <label>底色 <input id="shade" type="range" min="0" max="90" value="35"></label>
     <label>曝光 <input id="light" type="range" min="-50" max="50" value="0"></label>
     <label>清晰 <input id="sharp" type="range" min="0" max="100" value="0"></label>
     <label>美颜 <input id="smooth" type="range" min="0" max="100" value="0"></label>
+    <button id="mirror">镜像</button>
   </div>
-  <div id="camBar"><button id="rec">开始录制</button><button id="flip">前/后</button><button id="mirror">镜像</button><button id="close">返回</button></div>
+  <div id="camBar"><span id="meter" hidden><b id="elapsed"></b><span id="written"></span></span><button id="rec" aria-label="开始录制"><i></i></button><button id="tuneOpen" aria-expanded="false">设置</button></div>
 </div>
 <div id="done" hidden><div>
   <video id="replay" controls playsinline></video>
@@ -71,7 +86,7 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} }
 };
-for (const id of ['script', 'speed', 'size']) {
+for (const id of ['script', 'speed', 'size', 'lines', 'shade']) {
   const saved = store.get(id);
   if (saved !== null) $(id).value = saved;
   $(id).oninput = () => store.set(id, $(id).value);
@@ -92,17 +107,60 @@ let ticking = 0;
 let running = false, last = 0, pos = 0, timer = 0, lock = null, box = null, stream = null, recorder = null, take = null;
 function step(t) {
   if (!running) return;
+  if (held) { pos = box ? box.scrollTop : pos; last = 0; requestAnimationFrame(step); return; }
   if (last) pos += Number($('speed').value) * (t - last) / 1000;
   last = t;
-  if (box) box.scrollTop = pos; else window.scrollTo(0, pos);
+  if (box) { pos = Math.min(pos, box.scrollHeight - box.clientHeight); box.scrollTop = pos; } else window.scrollTo(0, pos);
   requestAnimationFrame(step);
 }
 function setRunning(on) {
   clearTimeout(timer);
   running = on; last = 0; pos = box ? box.scrollTop : window.scrollY;
   $('toggle').textContent = on ? '暂停' : '继续';
+  $('hint').textContent = on ? '' : '▶\uFE0E';
   if (on) requestAnimationFrame(step);
 }
+// --- floating prompter over the camera: scrolls past the red line
+// every slider shows its value
+const units = { speed: ' 速', camSpeed: ' 速', size: ' 号', camSize: ' 号', lines: ' 行', shade: '%' };
+const sliders = [...document.querySelectorAll('input[type=range]')];
+function showValues() { for (const s of sliders) s.nextElementSibling.textContent = (s.id === 'light' && s.value > 0 ? '+' : '') + s.value + (units[s.id] || ''); }
+for (const s of sliders) { s.after(document.createElement('output')); s.addEventListener('input', showValues); }
+showValues();
+let held = false, holdTimer = 0;
+const textHeight = () => $('cueText').offsetHeight - parseFloat($('cueText').style.paddingTop) - parseFloat($('cueText').style.paddingBottom);
+function layout() {
+  const text = $('cueText').style, was = parseFloat(text.paddingTop) >= 0 ? $('cue').scrollTop / Math.max(1, textHeight()) : 0;
+  const size = Number($('size').value), lineHeight = size * 1.4;
+  // as many whole lines as asked for, as long as they fit above the record button
+  const lines = Math.max(2, Math.min(Number($('lines').value), Math.floor((innerHeight - 190) / lineHeight)));
+  const height = lines * lineHeight + 16, at = Math.floor(lines * 0.4) * lineHeight + 8;
+  $('cueBox').style.height = height + 'px';
+  $('cueBox').style.background = `rgba(0,0,0,${$('shade').value / 100})`;
+  text.fontSize = size + 'px';
+  text.paddingTop = at + 'px';
+  text.paddingBottom = height - at + 'px';
+  $('line').style.top = at + 'px';
+  pos = $('cue').scrollTop = was * textHeight();
+}
+function cueFromTop() {  // 3, 2, 1, then scroll
+  setRunning(false);
+  $('cue').scrollTop = 0;
+  const count = n => { $('hint').textContent = n || ''; if (n) timer = setTimeout(count, 1000, n - 1); else setRunning(true); };
+  count(3);
+}
+$('cue').onclick = () => setRunning(!running);
+// A finger on the text moves it; scrolling carries on from there.
+const letGo = () => { clearTimeout(holdTimer); holdTimer = setTimeout(() => held = false, 300); };
+$('cue').addEventListener('touchmove', () => { clearTimeout(holdTimer); held = true; }, { passive: true });
+for (const e of ['touchend', 'touchcancel']) $('cue').addEventListener(e, letGo);
+$('cue').addEventListener('wheel', () => { held = true; letGo(); }, { passive: true });
+for (const [cam, home] of [['camSpeed', 'speed'], ['camSize', 'size']]) $(cam).oninput = () => { $(home).value = $(cam).value; store.set(home, $(cam).value); showValues(); if (home === 'size') layout(); };
+for (const id of ['lines', 'shade']) $(id).addEventListener('input', layout);
+addEventListener('resize', () => { if (box) layout(); });
+$('tuneOpen').onclick = () => { const open = $('tune').hidden; $('tune').hidden = !open; $('tuneOpen').textContent = open ? '收起' : '设置'; $('tuneOpen').setAttribute('aria-expanded', open); };
+let msgTimer = 0;
+function camMsg(t) { clearTimeout(msgTimer); $('camMsg').textContent = t; $('camMsg').hidden = false; msgTimer = setTimeout(() => $('camMsg').hidden = true, 5000); }
 function countdown() {
   setRunning(false);
   window.scrollTo(0, 0);
@@ -216,7 +274,7 @@ $('flip').onclick = async () => {
   $('flip').disabled = true;
   facing = facing === 'user' ? 'environment' : 'user';
   mirrored = facing === 'user';
-  try { await openCamera(); } catch { $('flip').textContent = '切换失败'; }
+  try { await openCamera(); } catch { camMsg('相机切换失败'); }
   $('flip').disabled = false;
 };
 function stopRecording() {
@@ -229,7 +287,7 @@ function stopRecording() {
   $('light').disabled = $('smooth').disabled = $('sharp').disabled = false;
   baking = false;
   setRunning(false);
-  $('rec').textContent = '开始录制';
+  $('rec').classList.remove('on'); $('rec').setAttribute('aria-label', '开始录制');
 }
 function takeStore(mode, run) {
   return new Promise((ok, fail) => {
@@ -273,17 +331,17 @@ $('camera').onclick = async () => {
   }
   $('status').textContent = '';
   $('cueText').textContent = $('script').value;
-  $('cueText').style.fontSize = $('size').value + 'px';
   $('edit').style.display = 'none';
   $('cam').style.display = 'block';
-  box = $('cue'); box.scrollTop = 0;
+  $('camSpeed').value = $('speed').value; $('camSize').value = $('size').value; showValues();
+  box = $('cue'); layout(); box.scrollTop = 0; setRunning(false);
   cancelAnimationFrame(loop); render();
   try { lock = await navigator.wakeLock.request('screen'); } catch {}
 };
 $('rec').onclick = () => {
   if (recorder) { stopRecording(); return; }
-  if (warnOnce()) { $('rec').textContent = '可能存不了，再点开录'; return; }
-  if (!window.MediaRecorder) { $('rec').textContent = '这里不支持录制'; return; }
+  if (warnOnce()) { camMsg('录完可能存不了，仍要录就再点一次'); return; }
+  if (!window.MediaRecorder) { camMsg('这个浏览器不支持录制'); return; }
   const chunks = [], quality = $('quality').value, began = Date.now();
   const written = () => chunks.reduce((n, c) => n + c.size, 0);
   // Without effects, record the camera stream directly.
@@ -306,7 +364,7 @@ $('rec').onclick = () => {
     const minutes = (Date.now() - began) / 60000, rate = Math.round(written() / 1e6 / minutes);
     if (minutes > 0.25 && rate) { store.set('rate-' + quality, rate); showSizes(); }
     const made = new Blob(chunks, { type: r.mimeType });
-    if (!made.size) { $('rec').textContent = '没录到内容，再点重录'; return; }
+    if (!made.size) { camMsg('这一条没录到内容，请再录一次'); return; }
     take = made;
     $('lastTake').hidden = false;
     takeStore('readwrite', t => t.put(take, 'last')).catch(() => {});
@@ -314,13 +372,11 @@ $('rec').onclick = () => {
   };
   r.start(1000);
   recorder = r;
-  const tick = () => $('meter').textContent = `已录 ${clock((Date.now() - began) / 1000)}，${(written() / 1e6).toFixed(1)} MB`;
+  const tick = () => { $('elapsed').textContent = clock((Date.now() - began) / 1000).padStart(5, '0'); $('written').textContent = (written() / 1e6).toFixed(0) + ' MB'; };
   tick(); $('meter').hidden = false; ticking = setInterval(tick, 500);
   $('flip').disabled = true;
-  $('rec').textContent = '停止';
-  setRunning(false);
-  box.scrollTop = 0;
-  timer = setTimeout(() => setRunning(true), 3000);
+  $('rec').classList.add('on'); $('rec').setAttribute('aria-label', '停止录制');
+  cueFromTop();
 };
 $('save').onclick = async () => {
   if (saver === undefined) { $('save').textContent = '还在检查，稍后再点'; return; }
