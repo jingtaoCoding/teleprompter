@@ -1,17 +1,22 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>口播提词器</title>
-<meta name="claude:search" content="提词器网页：贴入稿子，设置速度和字号，倒数三秒后自动滚动，用于练习口播。黑底白字。">
 <style>
+*{box-sizing:border-box}[hidden]{display:none!important}
 :root{color-scheme:dark;background:#000}
-body{margin:0;background:#000;color:#fff;font-family:-apple-system,sans-serif}
-#edit{padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:12px}
+body{margin:0;background:#000;color:#fff;font:14px -apple-system,BlinkMacSystemFont,sans-serif}
+#edit{padding:calc(16px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:12px}
 textarea{height:55vh;font-size:18px;padding:12px}
 button{font-size:18px;padding:12px}
 label{display:flex;gap:12px;align-items:center}
-input{flex:1}
+input,select{flex:1;min-width:0}
+select{font-size:16px;padding:8px}
 #play{display:none}
 #text{white-space:pre-wrap;line-height:1.5;padding:40vh 20px 80vh}
-#bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#222}
+#bar{position:fixed;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:#222}
 #bar button{flex:1}
 #cam{display:none;position:fixed;inset:0;background:#000}
 #preview,#fx{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -20,19 +25,21 @@ input{flex:1}
 #cueText{white-space:pre-wrap;line-height:1.5;padding:12px 16px 40vh}
 #camBar{position:absolute;bottom:0;left:0;right:0;display:flex;gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px));background:#222}
 #camBar button{flex:1;font-size:15px;padding:12px 2px}
-#done[hidden]{display:none}
 #replay{width:100%;max-height:45vh;background:#000}
 #done{position:fixed;z-index:5;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.7)}
 #done div{display:flex;flex-direction:column;gap:12px;background:#222;padding:24px;border-radius:12px;width:70%}
 </style>
+</head>
+<body>
 <div id="edit">
   <textarea id="script" placeholder="把稿子贴在这里"></textarea>
   <label>速度 <input id="speed" type="range" min="10" max="150" value="40"></label>
   <label>字号 <input id="size" type="range" min="24" max="72" value="40"></label>
+  <label>录像大小 <select id="quality"></select></label>
   <button id="start">开始</button>
   <button id="camera">录像（带提词）</button>
   <button id="lastTake" hidden>看上一条录像</button>
-  <div id="status"></div>
+  <div id="status" role="status"></div>
   <div id="cannotSave" hidden>这个页面现在拿不到保存权限，多半是浏览器没登录 Claude，录完可能存不了。请先<a href="https://claude.ai/login" target="_blank" rel="noopener" style="color:#8cf">登录</a>，再重新打开这个网页。</div>
 </div>
 <div id="play">
@@ -44,6 +51,7 @@ input{flex:1}
   <canvas id="fx" hidden></canvas>
   <div id="cue"><div id="cueText"></div></div>
   <div id="tune">
+    <div id="meter" hidden></div>
     <label>曝光 <input id="light" type="range" min="-50" max="50" value="0"></label>
     <label>清晰 <input id="sharp" type="range" min="0" max="100" value="0"></label>
     <label>美颜 <input id="smooth" type="range" min="0" max="100" value="0"></label>
@@ -52,6 +60,7 @@ input{flex:1}
 </div>
 <div id="done" hidden><div>
   <video id="replay" controls playsinline></video>
+  <span id="takeSize"></span>
   <button id="save">保存视频</button>
   <span id="saveHint"></span>
   <button id="discard">关闭</button>
@@ -67,6 +76,19 @@ for (const id of ['script', 'speed', 'size']) {
   if (saved !== null) $(id).value = saved;
   $(id).oninput = () => store.set(id, $(id).value);
 }
+// name, picture height, megabits per second asked for
+const sizes = { tiny: ['最小', 720, 0.8], small: ['小', 720, 1.5], mid: ['标准', 1080, 3], high: ['高画质', 1080, 8] };
+// MB per minute: what this phone really produced last time, else an estimate. Safari was measured writing 1.75 times what it was asked for.
+const perMinute = k => Number(store.get('rate-' + k)) || Math.round((sizes[k][2] * ('GestureEvent' in window ? 1.75 : 1) + 0.1) * 7.5);
+function showSizes() {
+  const keep = $('quality').value || store.get('quality');
+  $('quality').replaceChildren(...Object.keys(sizes).map(k => new Option(`${sizes[k][0]}（${sizes[k][1]}p），1 分钟约 ${perMinute(k)} MB`, k)));
+  $('quality').value = sizes[keep] ? keep : 'mid';
+}
+showSizes();
+$('quality').onchange = () => store.set('quality', $('quality').value);
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+let ticking = 0;
 let running = false, last = 0, pos = 0, timer = 0, lock = null, box = null, stream = null, recorder = null, take = null;
 function step(t) {
   if (!running) return;
@@ -105,10 +127,12 @@ $('back').onclick = () => {
   window.scrollTo(0, 0);
 };
 
+// Inside Claude the page saves through Claude's downloads permission; on any other website it uses the browser itself.
+const inClaude = !!window.claude || window.top !== window;
 const downloads = window.claude?.use('downloads');
-// undefined while checking, null when this view cannot save
-let saver, warned = false;
-Promise.resolve(downloads).catch(() => null).then(api => {
+// undefined while checking, null when Claude gives no way to save
+let saver = inClaude ? undefined : null, warned = !inClaude;
+if (inClaude) Promise.resolve(downloads).catch(() => null).then(api => {
   saver = api || null;
   $('cannotSave').hidden = !!saver;
 });
@@ -181,7 +205,9 @@ function render() {
 }
 async function openCamera() {
   stream?.getTracks().forEach(t => t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true });
+  // Landscape numbers on purpose: iPhones turn the picture themselves, portrait numbers come out sideways.
+  const tall = sizes[$('quality').value][1];
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: tall * 16 / 9 }, height: { ideal: tall } }, audio: true });
   $('preview').srcObject = stream;
   applyMirror();
 }
@@ -197,6 +223,8 @@ function stopRecording() {
   if (!recorder) return;
   recorder.stop();
   recorder = null;
+  clearInterval(ticking);
+  $('meter').hidden = true;
   $('flip').disabled = false;
   $('light').disabled = $('smooth').disabled = $('sharp').disabled = false;
   baking = false;
@@ -216,16 +244,25 @@ function takeStore(mode, run) {
     };
   });
 }
+const videoFile = () => {
+  const type = take.type.split(';')[0];
+  return new File([take], '口播-' + Date.now() + (type.includes('mp4') ? '.mp4' : '.webm'), { type });
+};
+// Phones save through the system menu; computers download.
+const canShare = file => { try { return navigator.maxTouchPoints > 0 && navigator.canShare({ files: [file] }); } catch { return false; } };
 function showTake() {
   URL.revokeObjectURL($('replay').src);
   $('replay').src = URL.createObjectURL(take);
   $('save').textContent = '保存视频';
-  $('saveHint').textContent = saver === null ? '如果弹出系统菜单，请选“存储视频”。' : '保存时请选“下载”，不要选 View。';
+  $('takeSize').textContent = `这条 ${(take.size / 1e6).toFixed(1)} MB`;
+  $('saveHint').textContent = saver ? '保存时请选“下载”，不要选 View。'
+    : inClaude || canShare(videoFile()) ? '如果弹出系统菜单，请选“存储视频”。' : '视频会存到浏览器的下载文件夹。';
   $('done').hidden = false;
 }
 takeStore('readonly', t => t.get('last')).then(b => { if (b) { take = b; $('lastTake').hidden = false; } }).catch(() => {});
 $('lastTake').onclick = showTake;
 $('camera').onclick = async () => {
+  if (!navigator.mediaDevices?.getUserMedia) { $('status').textContent = '这里打不开相机。录像要用 https 开头的网址打开，直接点开文件不行；只提词不受影响。'; return; }
   if (warnOnce()) { $('status').textContent = '录完可能存不了。仍要录，再点一次“录像”。'; return; }
   $('status').textContent = '正在打开相机…';
   try {
@@ -247,7 +284,8 @@ $('rec').onclick = () => {
   if (recorder) { stopRecording(); return; }
   if (warnOnce()) { $('rec').textContent = '可能存不了，再点开录'; return; }
   if (!window.MediaRecorder) { $('rec').textContent = '这里不支持录制'; return; }
-  const chunks = [];
+  const chunks = [], quality = $('quality').value, began = Date.now();
+  const written = () => chunks.reduce((n, c) => n + c.size, 0);
   // Without effects, record the camera stream directly.
   baking = Number($('light').value) !== 0 || Number($('smooth').value) !== 0 || Number($('sharp').value) !== 0;
   let source = stream;
@@ -258,19 +296,26 @@ $('rec').onclick = () => {
     $('light').disabled = $('smooth').disabled = $('sharp').disabled = true;
   }
   const r = new MediaRecorder(source, {
-    videoBitsPerSecond: 8000000,
+    videoBitsPerSecond: sizes[quality][2] * 1e6,
+    audioBitsPerSecond: 96000,
     // Prefer MP4 so iPhone Photos can play the file.
     ...(MediaRecorder.isTypeSupported('video/mp4') && { mimeType: 'video/mp4' })
   });
   r.ondataavailable = e => chunks.push(e.data);
   r.onstop = () => {
-    take = new Blob(chunks, { type: r.mimeType });
+    const minutes = (Date.now() - began) / 60000, rate = Math.round(written() / 1e6 / minutes);
+    if (minutes > 0.25 && rate) { store.set('rate-' + quality, rate); showSizes(); }
+    const made = new Blob(chunks, { type: r.mimeType });
+    if (!made.size) { $('rec').textContent = '没录到内容，再点重录'; return; }
+    take = made;
     $('lastTake').hidden = false;
     takeStore('readwrite', t => t.put(take, 'last')).catch(() => {});
     showTake();
   };
   r.start(1000);
   recorder = r;
+  const tick = () => $('meter').textContent = `已录 ${clock((Date.now() - began) / 1000)}，${(written() / 1e6).toFixed(1)} MB`;
+  tick(); $('meter').hidden = false; ticking = setInterval(tick, 500);
   $('flip').disabled = true;
   $('rec').textContent = '停止';
   setRunning(false);
@@ -279,15 +324,21 @@ $('rec').onclick = () => {
 };
 $('save').onclick = async () => {
   if (saver === undefined) { $('save').textContent = '还在检查，稍后再点'; return; }
-  const type = take.type.split(';')[0];
-  const filename = '口播-' + Date.now() + (type.includes('mp4') ? '.mp4' : '.webm');
+  const file = videoFile();
   try {
-    if (saver) await saver.save({ filename, data: take });
-    // Signed-out viewers get no downloads capability; try the system share sheet.
-    else await navigator.share({ files: [new File([take], filename, { type })] });
+    if (saver) await saver.save({ filename: file.name, data: take });
+    // Signed-out viewers in Claude get no downloads permission; try the system share sheet.
+    else if (inClaude || canShare(file)) await navigator.share({ files: [file] });
+    else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file); a.download = file.name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      $('save').textContent = '已交给浏览器下载'; return;
+    }
     $('save').textContent = saver ? '已保存' : '已交给系统菜单';
   } catch (e) {
-    if (saver || e.name === 'AbortError') { $('save').textContent = '没保存，再点一次'; return; }
+    if (saver || !inClaude || e.name === 'AbortError') { $('save').textContent = '没保存，再点一次'; return; }
     $('save').textContent = '这里无法保存';
     $('saveHint').textContent = '请在这个浏览器登录 Claude，再重新打开本页，点“看上一条录像”保存。';
   }
@@ -303,5 +354,5 @@ $('close').onclick = () => {
   $('edit').style.display = 'flex';
 };
 </script>
-
-</body></html>
+</body>
+</html>
